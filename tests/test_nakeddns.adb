@@ -7,6 +7,12 @@ with Interfaces;         use Interfaces;
 with NakedDNS_Wire;      use NakedDNS_Wire;
 with NakedDNS_Store;     use NakedDNS_Store;
 with NakedDNS_RateLimit; use NakedDNS_RateLimit;
+with NakedDNS_Server;
+with NakedCore;
+with NakedCore.Networking;
+with NakedCore.Networking.Ethernet;
+with NakedCore.Networking.IPv4;
+with NakedCore.Networking.UDP;
 
 procedure Test_NakedDNS is
 
@@ -184,6 +190,108 @@ begin
    Allow (RL, 16#0A000001#, Now_Sec => 11, Allowed => Allowed); -- +1 token refill
    pragma Assert (Allowed);
    Put_Line ("[PASS] Rate limiter burst/drop/refill verified");
+
+   --  11. Full L2-L4 raw Ethernet/IPv4/UDP :53 round-trip via NakedCore.Networking.UDP
+   declare
+      use type NakedCore.Status_Code;
+      package Net renames NakedCore.Networking;
+      Srv_Cfg : constant Net.Static_IPv4_Config :=
+        (Local_MAC   => (16#52#, 16#54#, 16#00#, 16#12#, 16#34#, 16#56#),
+         Local_IP    => (192, 168, 50, 2),
+         Subnet_Mask => (255, 255, 255, 0),
+         Gateway_IP  => (192, 168, 50, 1));
+      Cli_Cfg : constant Net.Static_IPv4_Config :=
+        (Local_MAC   => (16#AA#, 16#BB#, 16#CC#, 16#00#, 16#00#, 16#01#),
+         Local_IP    => (192, 168, 50, 10),
+         Subnet_Mask => (255, 255, 255, 0),
+         Gateway_IP  => (192, 168, 50, 1));
+      Srv       : NakedDNS_Server.DNS_Server;
+      Cli_UDP   : Net.UDP.UDP_Table;
+      Net_St    : NakedCore.Status_Code;
+      Tx_Frame  : Net.Frame_Buffer;
+      Tx_Len    : Net.Frame_Length;
+      Rx_Frame  : Net.Frame_Buffer;
+      Rx_Len    : Net.Frame_Length;
+      Has_Reply : Boolean;
+      H_Live    : Slab.Slab_Handle;
+      Eth_Hdr   : Net.Ethernet.Ethernet_Header;
+      IP_Hdr    : Net.IPv4.IPv4_Header;
+      UDP_View  : Net.UDP.UDP_Datagram_View;
+      Matched   : Boolean;
+   begin
+      Upsert_A
+        (S_Acc.all, Make_Name ("kv.naked.local"),
+         (10, 0, 0, 42), TTL_Sec => 60, Now_Sec => 200,
+         Owner => 1, Handle => H_Live, Ok => Ok);
+      pragma Assert (Ok);
+
+      NakedDNS_Server.Init (Srv, Srv_Cfg, RL_Burst => 2, RL_Refill => 1, Status => Net_St);
+      pragma Assert (Net_St = NakedCore.Status_OK);
+
+      Net.UDP.Initialize (Cli_UDP);
+      Net.UDP.Bind_Port (Cli_UDP, 53000, Net_St);
+      pragma Assert (Net_St = NakedCore.Status_OK);
+
+      --  Build real Ethernet/IPv4/UDP DNS query frame to port 53
+      Encode_Query ("kv.naked.local", Type_A, 16#7777#, Q_Buf, Q_Len);
+      declare
+         Q_Payload : NakedCore.Byte_Array (1 .. Q_Len);
+      begin
+         for I in 1 .. Q_Len loop
+            Q_Payload (I) := NakedCore.Byte (Q_Buf (I));
+         end loop;
+         Net.UDP.Build_Datagram_Frame
+           (Cli_UDP, Cli_Cfg, Srv_Cfg.Local_MAC, Srv_Cfg.Local_IP,
+            Src_Port => 53000, Dst_Port => 53,
+            Payload => Q_Payload, Out_Frame => Tx_Frame, Out_Len => Tx_Len,
+            Status => Net_St);
+         pragma Assert (Net_St = NakedCore.Status_OK);
+      end;
+
+      NakedDNS_Server.Handle_Frame
+        (Srv, S_Acc.all, Tx_Frame, Tx_Len, Now_Sec => 200,
+         Out_Frame => Rx_Frame, Out_Len => Rx_Len, Has_Reply => Has_Reply);
+      pragma Assert (Has_Reply and then Rx_Len > 42);
+
+      --  Parse reply back through NakedCore L2-L4 stack and verify IP 10.0.0.42
+      Net.Ethernet.Parse_Frame (Rx_Frame, Rx_Len, Eth_Hdr, Net_St);
+      pragma Assert (Net_St = NakedCore.Status_OK);
+      Net.IPv4.Parse_IPv4_Packet (Rx_Frame, Rx_Len, IP_Hdr, Net_St);
+      pragma Assert (Net_St = NakedCore.Status_OK);
+      Net.UDP.Parse_Datagram (Cli_UDP, Rx_Frame, Rx_Len, IP_Hdr, UDP_View, Matched, Net_St);
+      pragma Assert (Net_St = NakedCore.Status_OK and then Matched);
+      pragma Assert (UDP_View.Src_Port = 53 and then UDP_View.Dst_Port = 53000);
+      pragma Assert (Unsigned_8 (Rx_Frame (UDP_View.Payload_First + UDP_View.Payload_Len - 4)) = 10
+                     and then Unsigned_8 (Rx_Frame (UDP_View.Payload_First + UDP_View.Payload_Len - 1)) = 42);
+      Put_Line ("[PASS] Raw Ethernet/IPv4/UDP :53 query -> 10.0.0.42 reply via NakedCore");
+
+      --  2nd query allowed (burst=2), 3rd query dropped by RRL
+      NakedDNS_Server.Handle_Frame
+        (Srv, S_Acc.all, Tx_Frame, Tx_Len, Now_Sec => 200,
+         Out_Frame => Rx_Frame, Out_Len => Rx_Len, Has_Reply => Has_Reply);
+      pragma Assert (Has_Reply);
+      NakedDNS_Server.Handle_Frame
+        (Srv, S_Acc.all, Tx_Frame, Tx_Len, Now_Sec => 200,
+         Out_Frame => Rx_Frame, Out_Len => Rx_Len, Has_Reply => Has_Reply);
+      pragma Assert (not Has_Reply and then Srv.Stats.Rate_Dropped = 1);
+      Put_Line ("[PASS] Raw UDP :53 RRL enforced (burst=2, 3rd dropped)");
+
+      --  Wrong UDP destination port ignored cleanly
+      declare
+         P : constant NakedCore.Byte_Array (1 .. 4) := (1, 2, 3, 4);
+      begin
+         Net.UDP.Build_Datagram_Frame
+           (Cli_UDP, Cli_Cfg, Srv_Cfg.Local_MAC, Srv_Cfg.Local_IP,
+            Src_Port => 53000, Dst_Port => 9999,
+            Payload => P, Out_Frame => Tx_Frame, Out_Len => Tx_Len,
+            Status => Net_St);
+      end;
+      NakedDNS_Server.Handle_Frame
+        (Srv, S_Acc.all, Tx_Frame, Tx_Len, Now_Sec => 200,
+         Out_Frame => Rx_Frame, Out_Len => Rx_Len, Has_Reply => Has_Reply);
+      pragma Assert (not Has_Reply and then Srv.Stats.Ignored = 1);
+      Put_Line ("[PASS] Non-DNS UDP port ignored cleanly");
+   end;
 
    Put_Line ("ALL NAKEDDNS TESTS PASSED");
 end Test_NakedDNS;
