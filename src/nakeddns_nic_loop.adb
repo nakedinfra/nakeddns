@@ -20,6 +20,7 @@ package body NakedDNS_NIC_Loop is
    is
    begin
       Eng.Cfg           := Cfg;
+      Eng.ARP_State     := (others => <>);
       Eng.Last_Reap_Sec := 0;
       Eng.Stats         := (others => <>);
       Eng.Initialized   := False;

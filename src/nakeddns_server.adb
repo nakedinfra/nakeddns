@@ -27,8 +27,9 @@ package body NakedDNS_Server is
       Status     : out NakedCore.Status_Code)
    is
    begin
-      Srv.Cfg   := Cfg;
-      Srv.Stats := (others => <>);
+      Srv.Cfg       := Cfg;
+      Srv.UDP_State := (others => <>);
+      Srv.Stats     := (others => <>);
       Srv.Bound := False;
       NakedCore.Networking.UDP.Initialize (Srv.UDP_State);
       NakedDNS_RateLimit.Init (Srv.RL, Burst => RL_Burst, Refill => RL_Refill);
@@ -136,15 +137,19 @@ package body NakedDNS_Server is
          end if;
       end if;
 
-      if R_Len = 0 or else R_Len > Max_UDP_Payload_Bytes then
+      if R_Len = 0
+        or else R_Len > Max_UDP_Payload_Bytes
+        or else R_Len > NakedDNS_Wire.Max_DNS_Packet
+      then
          return;
       end if;
 
       --  Convert DNS reply into NakedCore Byte_Array and build Ethernet/IPv4/UDP frame
       declare
-         Payload_Bytes : NakedCore.Byte_Array (1 .. R_Len);
+         P_Len         : constant Positive := R_Len;
+         Payload_Bytes : NakedCore.Byte_Array (1 .. P_Len);
       begin
-         for I in 1 .. R_Len loop
+         for I in 1 .. P_Len loop
             Payload_Bytes (I) := NakedCore.Byte (R_Buf (I));
          end loop;
 

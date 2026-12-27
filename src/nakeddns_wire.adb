@@ -10,10 +10,10 @@ package body NakedDNS_Wire is
 
    function Read_U16 (B : DNS_Buffer; Pos : Positive) return Unsigned_16 is
      (Shift_Left (Unsigned_16 (B (Pos)), 8) or Unsigned_16 (B (Pos + 1)))
-     with Pre => Pos >= B'First and then Pos <= B'Last - 1;
+     with Pre => B'Last >= 1 and then Pos >= B'First and then Pos <= B'Last - 1;
 
    procedure Write_U16 (Val : Unsigned_16; B : in out DNS_Buffer; Pos : Positive)
-     with Pre => Pos >= B'First and then Pos <= B'Last - 1
+     with Pre => B'Last >= 1 and then Pos >= B'First and then Pos <= B'Last - 1
    is
    begin
       B (Pos)     := DNS_Byte (Shift_Right (Val, 8) and 16#FF#);
@@ -21,7 +21,7 @@ package body NakedDNS_Wire is
    end Write_U16;
 
    procedure Write_U32 (Val : Unsigned_32; B : in out DNS_Buffer; Pos : Positive)
-     with Pre => Pos >= B'First and then Pos <= B'Last - 3
+     with Pre => B'Last >= 3 and then Pos >= B'First and then Pos <= B'Last - 3
    is
    begin
       B (Pos)     := DNS_Byte (Shift_Right (Val, 24) and 16#FF#);
@@ -35,14 +35,15 @@ package body NakedDNS_Wire is
    begin
       Res.Len := S'Length;
       for I in 1 .. S'Length loop
-         Res.Bytes (I) := To_Lower (DNS_Byte (Character'Pos (S (S'First + I - 1))));
+         pragma Loop_Invariant (Res.Len = S'Length);
+         Res.Bytes (I) := To_Lower (DNS_Byte (Character'Pos (S (S'First + (I - 1)))));
       end loop;
       return Res;
    end Make_Name;
 
    function Names_Equal (A, B : DNS_Name) return Boolean is
    begin
-      if A.Len /= B.Len then
+      if A.Len /= B.Len or else A.Len > Max_QName_Len then
          return False;
       end if;
       for I in 1 .. A.Len loop
@@ -96,11 +97,11 @@ package body NakedDNS_Wire is
             if Pos + 1 > Pkt'Last then
                return;
             end if;
-            Jumps := Jumps + 1;
-            if Jumps > Max_Jump_Depth then
+            if Jumps >= Max_Jump_Depth then
                Status := DNS_Pointer_Loop;
                return;
             end if;
+            Jumps := Jumps + 1;
             if not Jumped then
                End_Off := Pos + 2;
                Jumped  := True;
@@ -129,6 +130,7 @@ package body NakedDNS_Wire is
                return;
             end if;
             for I in 1 .. Label_N loop
+               pragma Loop_Invariant (Out_Pos < Max_QName_Len and then Out_Pos <= Max_QName_Len - Label_N + (I - 1));
                Out_Pos := Out_Pos + 1;
                Query.QName.Bytes (Out_Pos) := To_Lower (Pkt (Pos + I));
             end loop;
@@ -139,7 +141,7 @@ package body NakedDNS_Wire is
       end loop;
 
       Query.QName.Len := Out_Pos;
-      if End_Off = 0 or else End_Off + 3 > Pkt'Last then
+      if End_Off = 0 or else End_Off > Pkt'Last - 3 then
          return;
       end if;
       Query.QType   := Read_U16 (Pkt, End_Off);
@@ -158,21 +160,24 @@ package body NakedDNS_Wire is
       Lab_Start : Positive := 1;
       Lab_Len   : Natural;
    begin
-      if Name.Len = 0 then
+      if Name.Len = 0 or else Name.Len > Max_QName_Len then
          Out_Buf (Pos) := 0;
          Next_Pos := Pos + 1;
          return;
       end if;
       for I in 1 .. Name.Len + 1 loop
+         pragma Loop_Invariant (Lab_Start >= 1 and then Lab_Start <= I);
+         pragma Loop_Invariant (Pos >= Start and then Pos <= Out_Buf'Last);
          if I = Name.Len + 1 or else Name.Bytes (I) = DNS_Byte (Character'Pos ('.')) then
             Lab_Len := I - Lab_Start;
-            if Lab_Len = 0 or else Lab_Len > 63 or else Pos + 1 + Lab_Len > Out_Buf'Last then
+            if Lab_Len = 0 or else Lab_Len > 63 or else Lab_Len > Out_Buf'Last - Pos - 1 then
                Next_Pos := 0;
                return;
             end if;
             Out_Buf (Pos) := DNS_Byte (Lab_Len);
             Pos := Pos + 1;
             for J in 0 .. Lab_Len - 1 loop
+               pragma Loop_Invariant (Pos >= Start + 1 and then Pos <= Out_Buf'Last - (Lab_Len - J));
                Out_Buf (Pos) := Name.Bytes (Lab_Start + J);
                Pos := Pos + 1;
             end loop;
@@ -239,7 +244,7 @@ package body NakedDNS_Wire is
       Pos   : Positive;
    begin
       Write_Base_Header (Query, RCode_OK, 1, Out_Buf, Q_End);
-      if Q_End + 16 > Out_Buf'Last then
+      if Q_End > Out_Buf'Last - 16 then
          Out_Len := Q_End;
          return;
       end if;
@@ -266,7 +271,7 @@ package body NakedDNS_Wire is
       Pos   : Positive;
    begin
       Write_Base_Header (Query, RCode_OK, 1, Out_Buf, Q_End);
-      if Q_End + 28 > Out_Buf'Last then
+      if Q_End > Out_Buf'Last - 28 then
          Out_Len := Q_End;
          return;
       end if;
@@ -294,7 +299,7 @@ package body NakedDNS_Wire is
       T_Len : constant Natural := Txt'Length;
    begin
       Write_Base_Header (Query, RCode_OK, 1, Out_Buf, Q_End);
-      if Q_End + 13 + T_Len > Out_Buf'Last then
+      if Q_End > Out_Buf'Last - 13 or else T_Len > Out_Buf'Last - Q_End - 13 then
          Out_Len := Q_End;
          return;
       end if;

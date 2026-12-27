@@ -98,7 +98,9 @@ package NakedDNS_Store is
       Out_Buf : out DNS_Buffer;
       Out_Len : out Natural;
       Hit     : out Boolean)
-     with Pre => Out_Buf'First = 1 and then Out_Buf'Length >= Max_DNS_Packet;
+     with Pre => Out_Buf'First = 1
+                 and then Out_Buf'Length >= Max_DNS_Packet
+                 and then Out_Buf'Last <= Natural'Last - 64;
 
    --  Sweep expired records and reclaim any empty chunks immediately.
    procedure Reap_Expired

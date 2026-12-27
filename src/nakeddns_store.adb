@@ -11,17 +11,6 @@ package body NakedDNS_Store is
    is
      (R.Expires_At /= 0 and then Now_Sec >= R.Expires_At);
 
-   procedure Init
-     (S         : out Record_Store;
-      Max_RAM_B : Unsigned_64)
-   is
-   begin
-      Slab.Init_Slab
-        (A          => S.Alloc,
-         Slot_Bytes => 256,
-         Max_RAM_B  => Max_RAM_B);
-   end Init;
-
    procedure Clear_Record (R : out DNS_Record) is
    begin
       R :=
@@ -34,6 +23,22 @@ package body NakedDNS_Store is
          Txt_Len    => 0,
          Txt        => (others => 0));
    end Clear_Record;
+
+   procedure Init
+     (S         : out Record_Store;
+      Max_RAM_B : Unsigned_64)
+   is
+   begin
+      for C in Slab.Chunk_Index loop
+         for L in Slab.Local_Index loop
+            Clear_Record (S.Records (C) (L));
+         end loop;
+      end loop;
+      Slab.Init_Slab
+        (A          => S.Alloc,
+         Slot_Bytes => 256,
+         Max_RAM_B  => Max_RAM_B);
+   end Init;
 
    function Compute_Expiry
      (TTL_Sec : Unsigned_32;
@@ -62,7 +67,7 @@ package body NakedDNS_Store is
    begin
       Handle := Slab.Null_Handle;
       Ok     := False;
-      if not S.Alloc.Initialized then
+      if not S.Alloc.Initialized or else not Slab.Slab_Well_Formed (S.Alloc) then
          return;
       end if;
 
@@ -93,7 +98,7 @@ package body NakedDNS_Store is
    begin
       Handle := Slab.Null_Handle;
       Ok     := False;
-      if not S.Alloc.Initialized then
+      if not S.Alloc.Initialized or else not Slab.Slab_Well_Formed (S.Alloc) then
          return;
       end if;
 
@@ -124,7 +129,7 @@ package body NakedDNS_Store is
    begin
       Handle := Slab.Null_Handle;
       Ok     := False;
-      if not S.Alloc.Initialized then
+      if not S.Alloc.Initialized or else not Slab.Slab_Well_Formed (S.Alloc) then
          return;
       end if;
 
@@ -153,7 +158,7 @@ package body NakedDNS_Store is
    is
    begin
       Freed := False;
-      if not S.Alloc.Initialized then
+      if not S.Alloc.Initialized or else not Slab.Slab_Well_Formed (S.Alloc) then
          return;
       end if;
 
@@ -177,14 +182,16 @@ package body NakedDNS_Store is
       Out_Len := 0;
       Hit     := False;
 
-      if not S.Alloc.Initialized then
+      if not S.Alloc.Initialized or else not Slab.Slab_Well_Formed (S.Alloc) then
          Build_Error_Response (Query, RCode_NXDomain, Out_Buf, Out_Len);
          return;
       end if;
 
       for C in Slab.Chunk_Index loop
+         pragma Loop_Invariant (Slab.Slab_Well_Formed (S.Alloc) and then S.Alloc.Initialized);
          if S.Alloc.Dir (C).Allocated then
             for L in Slab.Local_Index loop
+               pragma Loop_Invariant (Slab.Slab_Well_Formed (S.Alloc) and then S.Alloc.Initialized);
                if S.Alloc.Meta (C) (L).In_Use then
                   declare
                      R : constant DNS_Record := S.Records (C) (L);
@@ -213,6 +220,7 @@ package body NakedDNS_Store is
                            return;
                         elsif Query.QType = Type_TXT
                           and then R.Kind = Rec_TXT
+                          and then R.Txt_Len <= Max_TXT_Len
                         then
                            Build_TXT_Response
                              (Query,
@@ -241,13 +249,15 @@ package body NakedDNS_Store is
       Freed : Boolean;
    begin
       Reaped := 0;
-      if not S.Alloc.Initialized then
+      if not S.Alloc.Initialized or else not Slab.Slab_Well_Formed (S.Alloc) then
          return;
       end if;
 
       for C in Slab.Chunk_Index loop
+         pragma Loop_Invariant (Slab.Slab_Well_Formed (S.Alloc) and then S.Alloc.Initialized);
          if S.Alloc.Dir (C).Allocated then
             for L in Slab.Local_Index loop
+               pragma Loop_Invariant (Slab.Slab_Well_Formed (S.Alloc) and then S.Alloc.Initialized);
                if S.Alloc.Meta (C) (L).In_Use
                  and then Is_Expired (S.Records (C) (L), Now_Sec)
                then

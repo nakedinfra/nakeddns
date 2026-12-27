@@ -9,6 +9,7 @@ with NakedDNS_Store;     use NakedDNS_Store;
 with NakedDNS_RateLimit; use NakedDNS_RateLimit;
 with NakedDNS_Server;
 with NakedDNS_NIC_Loop;
+with NakedDNS_DNSSEC;
 with NakedCore;
 with NakedCore.Networking;
 with NakedCore.Networking.ARP;
@@ -381,6 +382,55 @@ begin
          pragma Assert (After_S.Active_Records < Before_S.Active_Records);
          Put_Line ("[PASS] NIC loop DNS dispatch + periodic TTL reap tick verified");
       end;
+   end;
+
+   --  13. RFC 8080 Ed25519 (Algorithm 15) DNSSEC signing & verification
+   declare
+      Seed : constant NakedDNS_DNSSEC.Key_Bytes_32 :=
+        (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
+         17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32);
+      ZK         : NakedDNS_DNSSEC.Zone_Key;
+      DNSKEY_Buf : DNS_Buffer (1 .. NakedDNS_DNSSEC.Max_DNSKEY_Wire);
+      DNSKEY_Len : Natural := 0;
+      PK_Bytes   : NakedDNS_DNSSEC.Key_Bytes_32;
+      Meta       : NakedDNS_DNSSEC.RRSIG_Meta;
+      Sig        : NakedDNS_DNSSEC.Sig_Bytes;
+      Bad_Sig    : NakedDNS_DNSSEC.Sig_Bytes;
+      Valid      : Boolean := False;
+      RRset      : constant DNS_Buffer (1 .. 4) := (10, 0, 0, 42);
+   begin
+      NakedDNS_DNSSEC.Init_Zone_Key
+        (ZK, Make_Name ("naked.local"), Seed);
+      NakedDNS_DNSSEC.Export_DNSKEY_RData (ZK, DNSKEY_Buf, DNSKEY_Len);
+      pragma Assert (DNSKEY_Len = 36);
+      pragma Assert (DNSKEY_Buf (3) = NakedDNS_DNSSEC.Protocol_DNSSEC);
+      pragma Assert (DNSKEY_Buf (4) = NakedDNS_DNSSEC.Alg_Ed25519);
+      for I in 1 .. 32 loop
+         PK_Bytes (I) := DNSKEY_Buf (4 + I);
+      end loop;
+
+      NakedDNS_DNSSEC.Sign_RRset
+        (ZK           => ZK,
+         Type_Covered => Type_A,
+         Labels       => 2,
+         Original_TTL => 60,
+         Sig_Incept   => 1_700_000_000,
+         Sig_Exp      => 1_700_086_400,
+         RRset_Data   => RRset,
+         Meta         => Meta,
+         Signature    => Sig,
+         Ok           => Ok);
+      pragma Assert (Ok and then Meta.Algorithm = 15);
+
+      NakedDNS_DNSSEC.Verify_RRset (PK_Bytes, Meta, RRset, Sig, Valid);
+      pragma Assert (Valid);
+
+      --  Tampered signature MUST fail verification
+      Bad_Sig := Sig;
+      Bad_Sig (1) := Bad_Sig (1) xor 16#FF#;
+      NakedDNS_DNSSEC.Verify_RRset (PK_Bytes, Meta, RRset, Bad_Sig, Valid);
+      pragma Assert (not Valid);
+      Put_Line ("[PASS] DNSSEC Ed25519 (RFC 8080 Alg 15) RRSIG sign/verify & tamper reject");
    end;
 
    Put_Line ("ALL NAKEDDNS TESTS PASSED");

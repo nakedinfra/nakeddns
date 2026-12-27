@@ -5,6 +5,7 @@ project NakedDNS is
    for Source_Dirs use
      ("src",
       "tests",
+      "crypto/sparknacl",
       "vendor/nakedcore/src/core",
       "vendor/nakedcore/src/memory",
       "vendor/nakedcore/src/networking",
@@ -12,6 +13,10 @@ project NakedDNS is
       "vendor/nakedcore/src/networking/ethernet",
       "vendor/nakedcore/src/networking/ipv4",
       "vendor/nakedcore/src/networking/udp");
+
+   for Excluded_Source_Files use
+     ("nakeddns_virtio_runner.ads",
+      "nakeddns_virtio_runner.adb");
 
    for Object_Dir use "build/obj";
    for Exec_Dir   use "build/bin";

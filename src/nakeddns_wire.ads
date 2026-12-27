@@ -75,7 +75,9 @@ package NakedDNS_Wire is
       RCode   : Unsigned_8;
       Out_Buf : out DNS_Buffer;
       Out_Len : out Natural)
-     with Pre => Out_Buf'First = 1 and then Out_Buf'Length >= Max_DNS_Packet;
+     with Pre => Out_Buf'First = 1
+                 and then Out_Buf'Length >= Max_DNS_Packet
+                 and then Out_Buf'Last <= Natural'Last - 64;
 
    --  Encode authoritative A (IPv4) answer using compression pointer 0xC00C.
    procedure Build_A_Response
@@ -84,7 +86,9 @@ package NakedDNS_Wire is
       TTL_Sec : Unsigned_32;
       Out_Buf : out DNS_Buffer;
       Out_Len : out Natural)
-     with Pre => Out_Buf'First = 1 and then Out_Buf'Length >= Max_DNS_Packet;
+     with Pre => Out_Buf'First = 1
+                 and then Out_Buf'Length >= Max_DNS_Packet
+                 and then Out_Buf'Last <= Natural'Last - 64;
 
    --  Encode authoritative AAAA (IPv6) answer.
    procedure Build_AAAA_Response
@@ -93,7 +97,9 @@ package NakedDNS_Wire is
       TTL_Sec : Unsigned_32;
       Out_Buf : out DNS_Buffer;
       Out_Len : out Natural)
-     with Pre => Out_Buf'First = 1 and then Out_Buf'Length >= Max_DNS_Packet;
+     with Pre => Out_Buf'First = 1
+                 and then Out_Buf'Length >= Max_DNS_Packet
+                 and then Out_Buf'Last <= Natural'Last - 64;
 
    --  Encode authoritative TXT answer.
    procedure Build_TXT_Response
@@ -104,6 +110,7 @@ package NakedDNS_Wire is
       Out_Len : out Natural)
      with Pre => Out_Buf'First = 1
                  and then Out_Buf'Length >= Max_DNS_Packet
+                 and then Out_Buf'Last <= Natural'Last - 64
                  and then Txt'Length <= 200;
 
 end NakedDNS_Wire;
