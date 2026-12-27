@@ -8,6 +8,7 @@ project NakedDNS is
       "vendor/nakedcore/src/core",
       "vendor/nakedcore/src/memory",
       "vendor/nakedcore/src/networking",
+      "vendor/nakedcore/src/networking/arp",
       "vendor/nakedcore/src/networking/ethernet",
       "vendor/nakedcore/src/networking/ipv4",
       "vendor/nakedcore/src/networking/udp");

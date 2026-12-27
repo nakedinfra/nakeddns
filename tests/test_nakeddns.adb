@@ -8,8 +8,10 @@ with NakedDNS_Wire;      use NakedDNS_Wire;
 with NakedDNS_Store;     use NakedDNS_Store;
 with NakedDNS_RateLimit; use NakedDNS_RateLimit;
 with NakedDNS_Server;
+with NakedDNS_NIC_Loop;
 with NakedCore;
 with NakedCore.Networking;
+with NakedCore.Networking.ARP;
 with NakedCore.Networking.Ethernet;
 with NakedCore.Networking.IPv4;
 with NakedCore.Networking.UDP;
@@ -291,6 +293,94 @@ begin
          Out_Frame => Rx_Frame, Out_Len => Rx_Len, Has_Reply => Has_Reply);
       pragma Assert (not Has_Reply and then Srv.Stats.Ignored = 1);
       Put_Line ("[PASS] Non-DNS UDP port ignored cleanly");
+
+      --  12. NakedDNS_NIC_Loop: ARP request + ICMP echo + DNS + TTL reap tick
+      declare
+         Eng       : NakedDNS_NIC_Loop.NIC_Engine;
+         ARP_Req   : Net.Frame_Buffer;
+         ARP_Len   : Net.Frame_Length;
+         ICMP_Req  : Net.Frame_Buffer := (others => 0);
+         ICMP_Len  : Net.Frame_Length;
+         H_TTL     : Slab.Slab_Handle;
+         Before_S  : Store_Stats;
+         After_S   : Store_Stats;
+      begin
+         NakedDNS_NIC_Loop.Init (Eng, Srv_Cfg, RL_Burst => 4, RL_Refill => 2, Status => Net_St);
+         pragma Assert (Net_St = NakedCore.Status_OK);
+
+         --  ARP who-has 192.168.50.2
+         Net.ARP.Build_ARP_Frame
+           (Out_Frame  => ARP_Req,
+            Out_Len    => ARP_Len,
+            Eth_Dst    => Net.Broadcast_MAC,
+            Operation  => Net.ARP.ARP_Op_Request,
+            Sender_MAC => Cli_Cfg.Local_MAC,
+            Sender_IP  => Cli_Cfg.Local_IP,
+            Target_MAC => Net.Zero_MAC,
+            Target_IP  => Srv_Cfg.Local_IP);
+         NakedDNS_NIC_Loop.Process_RX_Frame
+           (Eng, S_Acc.all, ARP_Req, ARP_Len, Now_Sec => 300,
+            Out_Frame => Rx_Frame, Out_Len => Rx_Len, Has_Reply => Has_Reply);
+         pragma Assert (Has_Reply and then Rx_Len = Net.ARP_Frame_Bytes);
+         pragma Assert (Eng.Stats.ARP_Replies = 1);
+         Put_Line ("[PASS] NIC loop answered ARP who-has 192.168.50.2");
+
+         --  ICMP echo request (ping)
+         Net.Ethernet.Write_Header
+           (ICMP_Req, Srv_Cfg.Local_MAC, Cli_Cfg.Local_MAC, Net.EtherType_IPv4);
+         Net.IPv4.Write_IPv4_Header
+           (ICMP_Req, Payload_Len => 8, Ident => 1,
+            Protocol => Net.IP_Proto_ICMP,
+            Src_IP => Cli_Cfg.Local_IP, Dst_IP => Srv_Cfg.Local_IP,
+            Total_Frame => ICMP_Len);
+         ICMP_Req (35) := 8; -- Echo Request
+         ICMP_Req (36) := 0;
+         Net.Write_BE16 (ICMP_Req, 39, 16#0102#); -- ID
+         Net.Write_BE16 (ICMP_Req, 41, 1);        -- Seq
+         Net.Write_BE16 (ICMP_Req, 37, Net.Internet_Checksum (ICMP_Req, 35, 8));
+         NakedDNS_NIC_Loop.Process_RX_Frame
+           (Eng, S_Acc.all, ICMP_Req, ICMP_Len, Now_Sec => 300,
+            Out_Frame => Rx_Frame, Out_Len => Rx_Len, Has_Reply => Has_Reply);
+         pragma Assert (Has_Reply and then Rx_Frame (35) = 0); -- Echo Reply
+         pragma Assert (Eng.Stats.ICMP_Replies = 1);
+         Put_Line ("[PASS] NIC loop answered ICMP Echo (ping)");
+
+         --  DNS query via NIC loop
+         NakedDNS_NIC_Loop.Process_RX_Frame
+           (Eng, S_Acc.all, Tx_Frame, Tx_Len, Now_Sec => 300,
+            Out_Frame => Rx_Frame, Out_Len => Rx_Len, Has_Reply => Has_Reply);
+         pragma Assert (not Has_Reply); -- port 9999 ignored by DNS
+         Encode_Query ("kv.naked.local", Type_A, 16#8888#, Q_Buf, Q_Len);
+         declare
+            QP : NakedCore.Byte_Array (1 .. Q_Len);
+         begin
+            for I in 1 .. Q_Len loop
+               QP (I) := NakedCore.Byte (Q_Buf (I));
+            end loop;
+            Net.UDP.Build_Datagram_Frame
+              (Cli_UDP, Cli_Cfg, Srv_Cfg.Local_MAC, Srv_Cfg.Local_IP,
+               Src_Port => 53000, Dst_Port => 53,
+               Payload => QP, Out_Frame => Tx_Frame, Out_Len => Tx_Len,
+               Status => Net_St);
+         end;
+         Upsert_A
+           (S_Acc.all, Make_Name ("temp.naked.local"),
+            (10, 0, 0, 99), TTL_Sec => 2, Now_Sec => 300,
+            Owner => 1, Handle => H_TTL, Ok => Ok);
+         pragma Assert (Ok);
+         NakedDNS_NIC_Loop.Process_RX_Frame
+           (Eng, S_Acc.all, Tx_Frame, Tx_Len, Now_Sec => 300,
+            Out_Frame => Rx_Frame, Out_Len => Rx_Len, Has_Reply => Has_Reply);
+         pragma Assert (Has_Reply and then Eng.Stats.DNS_Replies = 1);
+
+         --  Tick at t=303 reaps expired temp.naked.local
+         Before_S := Get_Stats (S_Acc.all);
+         NakedDNS_NIC_Loop.Tick (Eng, S_Acc.all, Now_Sec => 303);
+         After_S := Get_Stats (S_Acc.all);
+         pragma Assert (Eng.Stats.TTL_Reaped >= 1);
+         pragma Assert (After_S.Active_Records < Before_S.Active_Records);
+         Put_Line ("[PASS] NIC loop DNS dispatch + periodic TTL reap tick verified");
+      end;
    end;
 
    Put_Line ("ALL NAKEDDNS TESTS PASSED");

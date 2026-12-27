@@ -31,7 +31,8 @@ gprbuild -P nakeddns.gpr -p
 | Per-source-IP token bucket (RRL) | Implemented, tested with `-gnata` |
 | `Guest ABI v1` entry stubs (`x86_64` & `aarch64`) | Added |
 | `nakeddns_server` UDP `:53` adapter over `NakedCore.Networking.UDP` | Implemented, tested with raw Ethernet/IPv4/UDP frames (`-gnata`) |
-| Bare-metal NIC poll loop & DNSSEC signing | Planned |
+| `nakeddns_nic_loop` L2–L4 dispatcher (`ARP` + `ICMP` + `UDP :53` + `TTL` reap tick) | Implemented, tested with raw frames (`-gnata`) |
+| `virtio-net`/`e1000`/NakedHyper ring binding & DNSSEC signing | Planned |
 | Full `gnatprove` proof run | Pending CI / local `gnatprove` |
 
 ## License
