@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/logo.svg" alt="NakedDNS logo" width="128" height="128" />
+</p>
+
 # NakedDNS
 
 **Minimal, zero-OS, formally proved authoritative DNS engine** built on [NakedCore](https://github.com/nakedinfra/nakedcore) and [SPARKNaCl](https://github.com/rod-chapman/SPARKNaCl).
